@@ -1,0 +1,1164 @@
+<!DOCTYPE html>
+<html lang="de">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Kamera App</title>
+  <link href="style.css" rel="stylesheet">
+</head>
+
+<body>
+
+  <div class="app">
+
+    <video id="camera" autoplay playsinline muted></video>
+
+    <canvas id="canvas" hidden></canvas>
+
+    <!-- TOP -->
+    <div class="top-bar">
+
+      <button class="btn" id="startBtn">
+        Kamera starten
+      </button>
+
+      <button class="btn" id="zoomBtn">
+        Zoom
+      </button>
+
+    </div>
+
+    <!-- QR -->
+    <button class="qr-btn" id="qrBtn">QR</button>
+
+    <div class="qr-result" id="qrResult">
+
+      <div id="qrText"></div>
+
+      <button id="openQrLink">
+        Öffnen
+      </button>
+
+      <button id="closeQrResult">
+        Schließen
+      </button>
+
+    </div>
+
+    <!-- ZOOM -->
+    <div class="zoom-panel" id="zoomPanel">
+
+      <span id="zoomText">
+        1x
+      </span>
+
+      <input id="zoomRange" type="range" min="1" max="1" step="0.1" />
+
+    </div>
+
+    <!-- FOTO / VIDEO -->
+    <div class="mode-switcher">
+
+      <button class="mode-btn active" id="photoModeBtn">
+        FOTO
+      </button>
+
+      <button class="mode-btn" id="videoModeBtn">
+        VIDEO
+      </button>
+
+    </div>
+
+    <!-- GALERIE THUMB -->
+    <div class="gallery" id="galleryBtn"></div>
+
+    <!-- BUTTONS -->
+    <div class="controls">
+
+      <button class="small-btn" id="switchBtn">
+        ↻
+      </button>
+
+      <button class="capture" id="captureBtn"></button>
+
+      <button class="small-btn" id="saveBtn">
+        💾
+      </button>
+
+    </div>
+
+    <!-- FEHLER -->
+    <div class="message" id="message"></div>
+
+  </div>
+
+  <!-- GALERIE -->
+  <div class="media-view" id="mediaView">
+
+    <div class="media-header">
+
+      <h2>Galerie</h2>
+
+      <button class="btn" id="closeGallery">
+        Schließen
+      </button>
+
+    </div>
+
+    <div class="media-grid" id="mediaGrid"></div>
+
+  </div>
+
+  <!-- VORSCHAU -->
+  <div class="preview-overlay" id="previewOverlay">
+
+    <button class="close-preview" id="closePreview">
+      ✕
+    </button>
+
+    <img id="previewImage" class="preview-image" />
+
+    <video id="previewVideo" class="preview-video" controls playsinline></video>
+
+    <div class="preview-actions">
+
+      <button id="downloadPreview">
+        ⬇ Speichern
+      </button>
+
+      <button id="deletePreview">
+        🗑 Löschen
+      </button>
+
+    </div>
+
+  </div>
+
+  <script>
+
+    const camera = document.getElementById("camera");
+    const canvas = document.getElementById("canvas");
+
+    const startBtn = document.getElementById("startBtn");
+    const captureBtn = document.getElementById("captureBtn");
+    const switchBtn = document.getElementById("switchBtn");
+    const saveBtn = document.getElementById("saveBtn");
+
+    const zoomBtn = document.getElementById("zoomBtn");
+    const zoomPanel = document.getElementById("zoomPanel");
+    const zoomRange = document.getElementById("zoomRange");
+    const zoomText = document.getElementById("zoomText");
+
+    const photoModeBtn =
+      document.getElementById("photoModeBtn");
+
+    const videoModeBtn =
+      document.getElementById("videoModeBtn");
+
+    const galleryBtn =
+      document.getElementById("galleryBtn");
+
+    const mediaView =
+      document.getElementById("mediaView");
+
+    const mediaGrid =
+      document.getElementById("mediaGrid");
+
+    const closeGallery =
+      document.getElementById("closeGallery");
+
+    const previewOverlay =
+      document.getElementById("previewOverlay");
+
+    const previewImage =
+      document.getElementById("previewImage");
+
+    const previewVideo =
+      document.getElementById("previewVideo");
+
+    const closePreview =
+      document.getElementById("closePreview");
+
+    const downloadPreview =
+      document.getElementById("downloadPreview");
+
+    const deletePreview =
+      document.getElementById("deletePreview");
+
+    const message =
+      document.getElementById("message");
+
+    /* QR */
+
+    const qrBtn =
+      document.getElementById("qrBtn");
+
+    const qrResult =
+      document.getElementById("qrResult");
+
+    const qrText =
+      document.getElementById("qrText");
+
+    const openQrLink =
+      document.getElementById("openQrLink");
+
+    const closeQrResult =
+      document.getElementById("closeQrResult");
+
+    /* STATES */
+
+    let db;
+    let stream = null;
+
+    let currentFacingMode =
+      "environment";
+
+    let photos = [];
+    let videos = [];
+    let mediaItems = [];
+
+    let currentPreview = null;
+
+    let mediaRecorder = null;
+    let recordedChunks = [];
+
+    let isRecording = false;
+
+    let lastCapturedBlob = null;
+    let lastCapturedType = null;
+
+    /* QR */
+
+    let qrScanning = false;
+    let lastQrValue = "";
+    let qrDetector = null;
+
+    /* MESSAGE */
+
+    function showMessage(text) {
+
+      message.innerHTML = text;
+
+      message.classList.add("active");
+    }
+
+    function hideMessage() {
+
+      message.classList.remove("active");
+    }
+
+    /* DB */
+
+    function openDB() {
+
+      return new Promise((resolve, reject) => {
+
+        const request =
+          indexedDB.open(
+            "ModernCameraDB",
+            2
+          );
+
+        request.onupgradeneeded =
+          event => {
+
+            const database =
+              event.target.result;
+
+            if (
+              !database.objectStoreNames
+                .contains("photos")
+            ) {
+
+              database.createObjectStore(
+                "photos",
+                {
+                  keyPath: "id",
+                  autoIncrement: true
+                }
+              );
+            }
+
+            if (
+              !database.objectStoreNames
+                .contains("videos")
+            ) {
+
+              database.createObjectStore(
+                "videos",
+                {
+                  keyPath: "id",
+                  autoIncrement: true
+                }
+              );
+            }
+          };
+
+        request.onsuccess =
+          event => {
+
+            db = event.target.result;
+
+            resolve(db);
+          };
+
+        request.onerror =
+          () => reject(request.error);
+
+      });
+    }
+
+    function saveToDB(
+      storeName,
+      blob
+    ) {
+
+      return new Promise((resolve, reject) => {
+
+        const tx =
+          db.transaction(
+            storeName,
+            "readwrite"
+          );
+
+        const store =
+          tx.objectStore(storeName);
+
+        const request = store.add({
+
+          blob,
+
+          created: Date.now()
+
+        });
+
+        request.onsuccess =
+          () => resolve();
+
+        request.onerror =
+          () => reject(request.error);
+
+      });
+    }
+
+    function loadFromDB(storeName) {
+
+      return new Promise((resolve, reject) => {
+
+        const tx =
+          db.transaction(
+            storeName,
+            "readonly"
+          );
+
+        const store =
+          tx.objectStore(storeName);
+
+        const request =
+          store.getAll();
+
+        request.onsuccess =
+          () => resolve(request.result);
+
+        request.onerror =
+          () => reject(request.error);
+
+      });
+    }
+
+    function deleteFromDB(
+      storeName,
+      id
+    ) {
+
+      return new Promise((resolve, reject) => {
+
+        const tx =
+          db.transaction(
+            storeName,
+            "readwrite"
+          );
+
+        const store =
+          tx.objectStore(storeName);
+
+        const request =
+          store.delete(id);
+
+        request.onsuccess =
+          () => resolve();
+
+        request.onerror =
+          () => reject(request.error);
+
+      });
+    }
+
+    async function loadAllMedia() {
+
+      photos =
+        await loadFromDB("photos");
+
+      videos =
+        await loadFromDB("videos");
+
+      mediaItems = [
+
+        ...photos.map(item => ({
+          ...item,
+          type: "photo",
+          store: "photos"
+        })),
+
+        ...videos.map(item => ({
+          ...item,
+          type: "video",
+          store: "videos"
+        }))
+
+      ].sort((a, b) =>
+        a.created - b.created
+      );
+
+      updateGalleryThumb();
+    }
+
+    /* GALERIE THUMB */
+
+    function updateGalleryThumb() {
+
+      galleryBtn.innerHTML = "";
+
+      if (mediaItems.length === 0)
+        return;
+
+      const last =
+        mediaItems[
+        mediaItems.length - 1
+        ];
+
+      const url =
+        URL.createObjectURL(last.blob);
+
+      if (last.type === "photo") {
+
+        const img =
+          document.createElement("img");
+
+        img.src = url;
+
+        galleryBtn.appendChild(img);
+
+      } else {
+
+        const vid =
+          document.createElement("video");
+
+        vid.src = url;
+        vid.muted = true;
+
+        galleryBtn.appendChild(vid);
+      }
+    }
+
+    /* CAMERA */
+
+    async function startCamera() {
+
+      hideMessage();
+
+      if (stream) {
+
+        stream
+          .getTracks()
+          .forEach(track => track.stop());
+      }
+
+      try {
+
+        stream =
+          await navigator
+            .mediaDevices
+            .getUserMedia({
+
+              video: {
+                facingMode:
+                  currentFacingMode,
+
+                width: { ideal: 1920 },
+                height: { ideal: 1080 }
+              },
+
+              audio: true
+            });
+
+        camera.srcObject = stream;
+
+        const track =
+          stream.getVideoTracks()[0];
+
+        const caps =
+          track.getCapabilities
+            ? track.getCapabilities()
+            : {};
+
+        if (caps.zoom) {
+
+          zoomRange.min =
+            caps.zoom.min;
+
+          zoomRange.max =
+            caps.zoom.max;
+
+          zoomRange.step =
+            caps.zoom.step || 0.1;
+
+          zoomRange.value =
+            caps.zoom.min;
+
+          zoomText.textContent =
+            Number(
+              zoomRange.value
+            ).toFixed(1) + "x";
+
+          zoomBtn.style.display =
+            "block";
+
+        } else {
+
+          zoomBtn.style.display =
+            "none";
+        }
+
+      } catch (error) {
+
+        console.error(error);
+
+        showMessage(
+          "Kamera konnte nicht gestartet werden."
+        );
+      }
+    }
+
+    /* FOTO */
+
+    async function capturePhoto() {
+
+      if (!stream) {
+
+        showMessage(
+          "Bitte Kamera starten."
+        );
+
+        return;
+      }
+
+      const width =
+        camera.videoWidth;
+
+      const height =
+        camera.videoHeight;
+
+      canvas.width = width;
+      canvas.height = height;
+
+      const ctx =
+        canvas.getContext("2d");
+
+      ctx.drawImage(
+        camera,
+        0,
+        0,
+        width,
+        height
+      );
+
+      canvas.toBlob(async blob => {
+
+        if (!blob) return;
+
+        lastCapturedBlob = blob;
+        lastCapturedType = "photo";
+
+        await saveToDB(
+          "photos",
+          blob
+        );
+
+        await loadAllMedia();
+
+      },
+        "image/jpeg",
+        .92);
+    }
+
+    /* VIDEO */
+
+    function getSupportedMimeType() {
+
+      const types = [
+
+        "video/webm;codecs=vp9,opus",
+
+        "video/webm;codecs=vp8,opus",
+
+        "video/webm"
+
+      ];
+
+      return types.find(type =>
+        MediaRecorder
+          .isTypeSupported(type)
+      ) || "";
+    }
+
+    async function toggleVideoRecording() {
+
+      if (!stream) {
+
+        showMessage(
+          "Bitte Kamera starten."
+        );
+
+        return;
+      }
+
+      if (!isRecording) {
+
+        recordedChunks = [];
+
+        const mimeType =
+          getSupportedMimeType();
+
+        mediaRecorder =
+          new MediaRecorder(
+            stream,
+            mimeType
+              ? { mimeType }
+              : undefined
+          );
+
+        mediaRecorder.ondataavailable =
+          event => {
+
+            if (event.data.size > 0) {
+
+              recordedChunks.push(
+                event.data
+              );
+            }
+          };
+
+        mediaRecorder.onstop =
+          async () => {
+
+            const blob =
+              new Blob(
+                recordedChunks,
+                {
+                  type:
+                    mimeType ||
+                    "video/webm"
+                }
+              );
+
+            lastCapturedBlob = blob;
+            lastCapturedType = "video";
+
+            await saveToDB(
+              "videos",
+              blob
+            );
+
+            await loadAllMedia();
+
+            isRecording = false;
+
+            captureBtn.classList
+              .remove("recording");
+          };
+
+        mediaRecorder.start();
+
+        isRecording = true;
+
+        captureBtn.classList
+          .add("recording");
+
+      } else {
+
+        mediaRecorder.stop();
+      }
+    }
+
+    /* QR */
+
+    async function startQRScanner() {
+
+      if (!stream) {
+
+        showMessage(
+          "Bitte zuerst Kamera starten."
+        );
+
+        return;
+      }
+
+      if (
+        !("BarcodeDetector" in window)
+      ) {
+
+        showMessage(
+          "QR Scanner nicht unterstützt."
+        );
+
+        return;
+      }
+
+      qrDetector =
+        new BarcodeDetector({
+          formats: ["qr_code"]
+        });
+
+      qrScanning = true;
+
+      qrBtn.classList.add("active");
+
+      scanQRLoop();
+    }
+
+    function stopQRScanner() {
+
+      qrScanning = false;
+
+      qrBtn.classList.remove("active");
+    }
+
+    async function scanQRLoop() {
+
+      if (!qrScanning) return;
+
+      try {
+
+        const codes =
+          await qrDetector.detect(camera);
+
+        if (codes.length > 0) {
+
+          const value =
+            codes[0].rawValue;
+
+          if (
+            value &&
+            value !== lastQrValue
+          ) {
+
+            lastQrValue = value;
+
+            showQRResult(value);
+          }
+        }
+
+      } catch (error) {
+
+        console.log(error);
+      }
+
+      requestAnimationFrame(
+        scanQRLoop
+      );
+    }
+
+    function showQRResult(value) {
+
+      qrText.textContent = value;
+
+      qrResult.classList.add("active");
+
+      if (
+        value.startsWith("http://")
+        ||
+        value.startsWith("https://")
+      ) {
+
+        openQrLink.style.display =
+          "inline-block";
+
+      } else {
+
+        openQrLink.style.display =
+          "none";
+      }
+    }
+
+    /* GALERIE */
+
+    function renderGallery() {
+
+      mediaGrid.innerHTML = "";
+
+      if (mediaItems.length === 0) {
+
+        mediaGrid.innerHTML =
+          "<p>Noch nichts gespeichert.</p>";
+
+        return;
+      }
+
+      mediaItems.forEach(item => {
+
+        const card =
+          document.createElement("div");
+
+        card.className =
+          "media-card";
+
+        const url =
+          URL.createObjectURL(
+            item.blob
+          );
+
+        if (item.type === "photo") {
+
+          const img =
+            document.createElement("img");
+
+          img.src = url;
+
+          card.appendChild(img);
+
+        } else {
+
+          const vid =
+            document.createElement("video");
+
+          vid.src = url;
+          vid.muted = true;
+
+          card.appendChild(vid);
+
+          const badge =
+            document.createElement("div");
+
+          badge.className =
+            "badge";
+
+          badge.textContent =
+            "VIDEO";
+
+          card.appendChild(badge);
+        }
+
+        card.onclick =
+          () => openPreview(item);
+
+        mediaGrid.appendChild(card);
+      });
+    }
+
+    /* PREVIEW */
+
+    function openPreview(item) {
+
+      currentPreview = item;
+
+      previewImage.style.display =
+        "none";
+
+      previewVideo.style.display =
+        "none";
+
+      previewVideo.pause();
+
+      previewVideo.removeAttribute(
+        "src"
+      );
+
+      const url =
+        URL.createObjectURL(
+          item.blob
+        );
+
+      if (item.type === "photo") {
+
+        previewImage.src = url;
+
+        previewImage.style.display =
+          "block";
+
+      } else {
+
+        previewVideo.src = url;
+
+        previewVideo.style.display =
+          "block";
+
+        previewVideo.load();
+      }
+
+      previewOverlay.classList
+        .add("active");
+    }
+
+    function downloadBlob(
+      blob,
+      type
+    ) {
+
+      const url =
+        URL.createObjectURL(blob);
+
+      const link =
+        document.createElement("a");
+
+      link.href = url;
+
+      link.download =
+        type === "video"
+          ? "video-" +
+          Date.now() +
+          ".webm"
+          : "foto-" +
+          Date.now() +
+          ".jpg";
+
+      document.body
+        .appendChild(link);
+
+      link.click();
+
+      link.remove();
+
+      setTimeout(
+        () =>
+          URL.revokeObjectURL(url),
+        1000
+      );
+    }
+
+    /* EVENTS */
+
+    startBtn.onclick =
+      startCamera;
+
+    captureBtn.onclick =
+      () => {
+
+        if (
+          videoModeBtn
+            .classList
+            .contains("active")
+        ) {
+
+          toggleVideoRecording();
+
+        } else {
+
+          capturePhoto();
+        }
+      };
+
+    switchBtn.onclick =
+      async () => {
+
+        currentFacingMode =
+          currentFacingMode ===
+            "environment"
+            ? "user"
+            : "environment";
+
+        await startCamera();
+      };
+
+    saveBtn.onclick =
+      () => {
+
+        if (lastCapturedBlob) {
+
+          downloadBlob(
+            lastCapturedBlob,
+            lastCapturedType
+          );
+        }
+      };
+
+    zoomBtn.onclick =
+      () => {
+
+        zoomPanel.classList
+          .toggle("active");
+      };
+
+    zoomRange.oninput =
+      async () => {
+
+        const track =
+          stream?.getVideoTracks()[0];
+
+        if (!track) return;
+
+        const zoomValue =
+          Number(zoomRange.value);
+
+        zoomText.textContent =
+          zoomValue.toFixed(1)
+          + "x";
+
+        try {
+
+          await track.applyConstraints({
+
+            advanced: [
+              { zoom: zoomValue }
+            ]
+          });
+
+        } catch (error) {
+
+          console.log(error);
+        }
+      };
+
+    photoModeBtn.onclick =
+      () => {
+
+        if (isRecording) return;
+
+        photoModeBtn.classList
+          .add("active");
+
+        videoModeBtn.classList
+          .remove("active");
+
+        captureBtn.classList
+          .remove("video-ready");
+      };
+
+    videoModeBtn.onclick =
+      () => {
+
+        photoModeBtn.classList
+          .remove("active");
+
+        videoModeBtn.classList
+          .add("active");
+
+        captureBtn.classList
+          .add("video-ready");
+      };
+
+    galleryBtn.onclick =
+      () => {
+
+        renderGallery();
+
+        mediaView.classList
+          .add("active");
+      };
+
+    closeGallery.onclick =
+      () => {
+
+        mediaView.classList
+          .remove("active");
+      };
+
+    closePreview.onclick =
+      () => {
+
+        previewOverlay.classList
+          .remove("active");
+
+        previewVideo.pause();
+
+        currentPreview = null;
+      };
+
+    downloadPreview.onclick =
+      () => {
+
+        if (!currentPreview)
+          return;
+
+        downloadBlob(
+          currentPreview.blob,
+          currentPreview.type
+        );
+      };
+
+    deletePreview.onclick =
+      async () => {
+
+        if (!currentPreview)
+          return;
+
+        await deleteFromDB(
+          currentPreview.store,
+          currentPreview.id
+        );
+
+        await loadAllMedia();
+
+        renderGallery();
+
+        previewOverlay.classList
+          .remove("active");
+
+        previewVideo.pause();
+
+        currentPreview = null;
+      };
+
+    /* QR EVENTS */
+
+    qrBtn.onclick =
+      () => {
+
+        if (qrScanning) {
+
+          stopQRScanner();
+
+        } else {
+
+          startQRScanner();
+        }
+      };
+
+    openQrLink.onclick =
+      () => {
+
+        if (lastQrValue) {
+
+          window.open(
+            lastQrValue,
+            "_blank"
+          );
+        }
+      };
+
+    closeQrResult.onclick =
+      () => {
+
+        qrResult.classList
+          .remove("active");
+      };
+
+    /* START */
+
+    openDB()
+      .then(loadAllMedia)
+      .catch(error => {
+
+        console.error(error);
+
+        showMessage(
+          "IndexedDB Fehler."
+        );
+      });
+
+  </script>
+
+</body>
+
+</html>
